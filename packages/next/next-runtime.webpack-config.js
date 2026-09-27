@@ -22,6 +22,7 @@ const pagesExternals = [
   'react-dom/server',
   'react-dom/server.browser',
   'react-dom/server.edge',
+  'react-dom/static',
   'react-server-dom-webpack/client',
   'react-server-dom-webpack/server',
   'react-server-dom-webpack/server.node',
@@ -495,7 +496,9 @@ module.exports = ({ dev, bundleType, experimental, ...rest }) => {
         'process.env.__NEXT_EXPERIMENTAL_REACT': JSON.stringify(
           experimental ? true : false
         ),
-        ...(bundleType === 'app' || bundleType === 'app-worker'
+        ...(bundleType === 'app' ||
+        bundleType === 'app-worker' ||
+        bundleType === 'pages'
           ? { 'process.env.__NEXT_USE_NODE_STREAMS': JSON.stringify(true) }
           : {}),
         'process.env.NEXT_RUNTIME': JSON.stringify('nodejs'),
