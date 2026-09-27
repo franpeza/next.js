@@ -782,6 +782,8 @@ export default class Router implements BaseRouter {
   sdc: NextDataCache = {}
   // Server Background Cache (HEAD requests)
   sbc: NextDataCache = {}
+  // Early Data Cache (in-flight early data requests, removed once settled)
+  edc: NextDataCache = {}
 
   sub: Subscription
   clc: ComponentLoadCancel
@@ -2460,6 +2462,49 @@ export default class Router implements BaseRouter {
         return new Promise<never>(() => {})
       }
 
+      // Whether the route needs data is only known once its component has
+      // loaded, so start the data request in parallel when the build says it
+      // will be needed and was not prefetched. Its entries leave `this.edc`
+      // once settled, so a navigation that fails or is cancelled leaves no
+      // data behind, and it is only used below if it started before the data
+      // was needed.
+      let earlyData: Promise<FetchDataOutput> | undefined
+      let dataRequested = false
+      if (
+        process.env.NODE_ENV === 'production' &&
+        !cachedRouteInfo &&
+        !data &&
+        !isQueryUpdating &&
+        !unstable_skipClientCache
+      ) {
+        const dataHref = this.pageLoader.getDataHref({
+          href: formatWithValidation({ pathname, query }),
+          asPath: resolvedAs,
+          locale,
+        })
+        this.pageLoader
+          ._hasServerData(route)
+          .then((hasServerData) => {
+            if (
+              hasServerData &&
+              !dataRequested &&
+              this.sdc[new URL(dataHref, window.location.href).href] ===
+                undefined
+            ) {
+              earlyData = fetchNextData({
+                dataHref,
+                isServerRender: this.isSsr,
+                parseJSON: true,
+                inflightCache: this.edc,
+                persistCache: false,
+                isPrefetch: false,
+              })
+              earlyData.catch(() => {})
+            }
+          })
+          .catch(() => {})
+      }
+
       const routeInfo =
         cachedRouteInfo ||
         (await this.fetchComponent(route).then<CompletePrivateRouteInfo>(
@@ -2490,10 +2535,27 @@ export default class Router implements BaseRouter {
         delete this.sdc[data.dataHref]
       }
 
+      dataRequested = true
+
       const { props, cacheKey } = await this._getData(async () => {
         if (shouldFetchData) {
           if (data?.json && !wasBailedPrefetch) {
             return { cacheKey: data.cacheKey, props: data.json }
+          }
+
+          if (earlyData) {
+            const fetched = await earlyData
+            if (
+              routeInfo.__N_SSG &&
+              !isPreview &&
+              fetched.response.headers.get('x-middleware-cache') !== 'no-cache'
+            ) {
+              this.sdc[fetched.cacheKey] = Promise.resolve(fetched)
+            }
+            return {
+              cacheKey: fetched.cacheKey,
+              props: fetched.json || {},
+            }
           }
 
           const dataHref = data?.dataHref
