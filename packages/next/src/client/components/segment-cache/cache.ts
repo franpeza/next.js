@@ -103,6 +103,8 @@ import { createPromiseWithResolvers } from '../../../shared/lib/promise-with-res
 import { readFromBFCache, UnknownDynamicStaleTime } from './bfcache'
 import {
   discoverKnownRoute,
+  getKnownRouteTreeVersion,
+  markKnownRoutePartAsDynamicRewrite,
   matchKnownRoute,
   type KnownRoutePart,
 } from './optimistic-routes'
@@ -596,6 +598,46 @@ export function readRouteCacheEntry(
   return null
 }
 
+export function readRouteCacheEntryForTask(
+  now: number,
+  task: PrefetchTask
+): RouteCacheEntry | null {
+  const key = task.key
+  if (!process.env.__NEXT_OPTIMISTIC_ROUTING) {
+    return readRouteCacheEntry(now, key)
+  }
+  const varyPath: RouteVaryPath = getRouteVaryPath(
+    key.pathname,
+    key.search,
+    key.nextUrl
+  )
+  const existingEntry = getFromCacheMap(
+    now,
+    getCurrentRouteCacheVersion(),
+    routeCacheMap,
+    varyPath,
+    false,
+    false
+  )
+  if (existingEntry !== null) {
+    return existingEntry
+  }
+
+  const predicted = task.predictedRoute
+  if (
+    predicted !== null &&
+    task.predictedRouteKnownRouteTreeVersion === getKnownRouteTreeVersion() &&
+    !isValueExpired(now, getCurrentRouteCacheVersion(), predicted)
+  ) {
+    return predicted
+  }
+
+  const entry = matchKnownRoute(now, key.pathname, key.search)
+  task.predictedRoute = entry
+  task.predictedRouteKnownRouteTreeVersion = getKnownRouteTreeVersion()
+  return entry
+}
+
 /**
  * Reads the cache entry for a segment during a navigation. Unlike a plain
  * lookup, prefers a Fulfilled entry over a more-specific Pending or Rejected
@@ -720,7 +762,10 @@ export function readOrCreateRouteCacheEntry(
 ): RouteCacheEntry {
   attachInvalidationListener(task)
 
-  const existingEntry = readRouteCacheEntry(now, key)
+  const existingEntry =
+    key === task.key
+      ? readRouteCacheEntryForTask(now, task)
+      : readRouteCacheEntry(now, key)
   if (existingEntry !== null) {
     return existingEntry
   }
@@ -3283,7 +3328,7 @@ function writeServerResponseIntoCache(
   const treeDivergedFromPrediction =
     predictedFrom !== null && navigationSeed.treeDivergedFromBase
   if (treeDivergedFromPrediction) {
-    predictedFrom.hasDynamicRewrite = true
+    markKnownRoutePartAsDynamicRewrite(predictedFrom)
   }
 
   // Only static (per-segment) responses can be ISR fallbacks (`f`).
