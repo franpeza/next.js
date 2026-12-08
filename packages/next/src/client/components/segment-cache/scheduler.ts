@@ -14,7 +14,7 @@ import {
 } from '../../../shared/lib/app-router-types'
 import {
   readOrCreateRouteCacheEntry,
-  readRouteCacheEntry,
+  readRouteCacheEntryForTask,
   readOrCreateSegmentCacheEntry,
   fetchRouteOnCacheMiss,
   fetchSegmentPrefetchesUsingStaticRequest,
@@ -78,6 +78,17 @@ export type PrefetchTask = {
    */
   routeCacheVersion: number
   segmentCacheVersion: number
+
+  /**
+   * The route entry predicted for this task's key from a known route pattern
+   * (see matchKnownRoute), and the version of the known route tree it was
+   * predicted from. The scheduler reads the route entry on every ping, and
+   * predicted entries are not stored in the route cache, so without this the
+   * prediction would be rebuilt each time. Reused only while the known route
+   * tree is unchanged and the entry hasn't expired.
+   */
+  predictedRoute: FulfilledRouteCacheEntry | null
+  predictedRouteKnownRouteTreeVersion: number
 
   /**
    * The segment cache map this task operates in, captured when the task was
@@ -338,6 +349,8 @@ export function schedulePrefetchTask(
     renderTreeAtTimeOfPrefetch,
     routeCacheVersion: getCurrentRouteCacheVersion(),
     segmentCacheVersion: getCurrentSegmentCacheVersion(),
+    predictedRoute: null,
+    predictedRouteKnownRouteTreeVersion: -1,
     segmentCacheMap: taskSegmentCacheMap,
     priority,
     phase: PrefetchPhase.RouteTree,
@@ -624,7 +637,7 @@ function processQueueInMicrotask() {
           //
           // The route entry is fulfilled at this point (the RouteTree phase
           // just completed), so its prefetch hints are available.
-          const route = readRouteCacheEntry(now, task.key)
+          const route = readRouteCacheEntryForTask(now, task)
           const routeHasPartialPrefetching =
             route !== null &&
             route.status === EntryStatus.Fulfilled &&

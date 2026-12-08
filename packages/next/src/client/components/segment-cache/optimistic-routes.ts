@@ -195,6 +195,7 @@ function readPattern(
   if (isValueExpired(now, getCurrentRouteCacheVersion(), pattern)) {
     // The pattern is expired. Null it out so the slot can be repopulated.
     part.pattern = null
+    knownRouteTreeVersion++
     return null
   }
   return pattern
@@ -214,6 +215,22 @@ function createEmptyPart(): KnownRoutePart {
 
 // The root of the known route tree.
 let knownRouteTreeRoot: KnownRoutePart = createEmptyPart()
+
+// Incremented whenever the known route tree changes in a way that can change
+// what matchKnownRoute returns. A prediction made at a given version can be
+// reused for as long as the version stays the same.
+let knownRouteTreeVersion = 0
+
+export function getKnownRouteTreeVersion(): number {
+  return knownRouteTreeVersion
+}
+
+export function markKnownRoutePartAsDynamicRewrite(part: KnownRoutePart): void {
+  if (!part.hasDynamicRewrite) {
+    part.hasDynamicRewrite = true
+    knownRouteTreeVersion++
+  }
+}
 
 /**
  * Learns a route pattern from a server response and inserts it into the cache.
@@ -368,6 +385,7 @@ function discoverDynamicChild(
   mutablePart.dynamicChild = newChild
   mutablePart.dynamicChildParamName = paramName
   mutablePart.dynamicChildParamType = paramType
+  knownRouteTreeVersion++
   return newChild
 }
 
@@ -433,11 +451,13 @@ function discoverKnownRoutePart(
 
       if (parentKnownRoutePart.staticChildren === null) {
         parentKnownRoutePart.staticChildren = new Map()
+        knownRouteTreeVersion++
       }
       let existingChild = parentKnownRoutePart.staticChildren.get(urlPart)
       if (existingChild === undefined) {
         existingChild = createEmptyPart()
         parentKnownRoutePart.staticChildren.set(urlPart, existingChild)
+        knownRouteTreeVersion++
       }
       knownRoutePart = existingChild
 
@@ -574,7 +594,10 @@ function discoverKnownRoutePart(
       // A different parallel route branch already claimed the dynamic child
       // at this level with a different param. Mark the level as conflicted
       // so matching bails out, and don't store a pattern via this branch.
-      parentKnownRoutePart.hasConflictingDynamicChildren = true
+      if (!parentKnownRoutePart.hasConflictingDynamicChildren) {
+        parentKnownRoutePart.hasConflictingDynamicChildren = true
+        knownRouteTreeVersion++
+      }
       return handleMismatchDueToRewrite(
         existingEntry,
         now,
@@ -606,10 +629,12 @@ function discoverKnownRoutePart(
       // Siblings are known - ensure we have a Map (even if empty)
       if (parentKnownRoutePart.staticChildren === null) {
         parentKnownRoutePart.staticChildren = new Map()
+        knownRouteTreeVersion++
       }
       for (const sibling of staticSiblings) {
         if (!parentKnownRoutePart.staticChildren.has(sibling)) {
           parentKnownRoutePart.staticChildren.set(sibling, createEmptyPart())
+          knownRouteTreeVersion++
         }
       }
     }
@@ -698,7 +723,7 @@ function discoverKnownRoutePart(
 
   // Reached a page node: the URL terminates here.
   if (hasDynamicRewrite) {
-    knownRoutePart.hasDynamicRewrite = true
+    markKnownRoutePartAsDynamicRewrite(knownRoutePart)
   }
 
   // Create/get the route cache entry and store as a pattern. First, check if
@@ -731,6 +756,7 @@ function discoverKnownRoutePart(
 
   // Store as pattern
   knownRoutePart.pattern = entry
+  knownRouteTreeVersion++
   return entry
 }
 
@@ -1214,4 +1240,5 @@ function createDefaultRouteTree(
  */
 export function resetKnownRoutes(): void {
   knownRouteTreeRoot = createEmptyPart()
+  knownRouteTreeVersion++
 }
