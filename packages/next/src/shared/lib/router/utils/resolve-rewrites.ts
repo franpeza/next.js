@@ -1,6 +1,6 @@
 import type { ParsedUrlQuery } from 'querystring'
 import type { Rewrite } from '../../../../lib/load-custom-routes'
-import { getPathMatch } from './path-match'
+import { getPathMatch, type PatchMatcher } from './path-match'
 import { matchHas, prepareDestination } from './prepare-destination'
 import { removeTrailingSlash } from './remove-trailing-slash'
 import { normalizeLocalePath } from '../../i18n/normalize-locale-path'
@@ -9,6 +9,24 @@ import { parseRelativeUrl, type ParsedRelativeUrl } from './parse-relative-url'
 import type { ParsedUrl } from './parse-url'
 
 type ParsedAs = ParsedRelativeUrl | ParsedUrl
+
+const matchers = new Map<string, PatchMatcher>()
+
+function getRewriteMatcher(source: string): PatchMatcher {
+  let matcher = matchers.get(source)
+  if (!matcher) {
+    matcher = getPathMatch(
+      source + (process.env.__NEXT_TRAILING_SLASH ? '(/)?' : ''),
+      {
+        removeUnnamedParams: true,
+        strict: true,
+      }
+    )
+    matchers.set(source, matcher)
+  }
+  return matcher
+}
+
 export default function resolveRewrites(
   asPath: string,
   pages: string[],
@@ -36,15 +54,7 @@ export default function resolveRewrites(
   let resolvedHref
 
   const handleRewrite = (rewrite: Rewrite) => {
-    const matcher = getPathMatch(
-      rewrite.source + (process.env.__NEXT_TRAILING_SLASH ? '(/)?' : ''),
-      {
-        removeUnnamedParams: true,
-        strict: true,
-      }
-    )
-
-    let params = matcher(parsedAs.pathname)
+    let params = getRewriteMatcher(rewrite.source)(parsedAs.pathname)
 
     if ((rewrite.has || rewrite.missing) && params) {
       const hasParams = matchHas(
